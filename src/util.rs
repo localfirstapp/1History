@@ -1,5 +1,5 @@
-use anyhow::Context;
-use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
+use anyhow::{Context, Result, bail};
+use chrono::{DateTime, Duration, Local, LocalResult, NaiveDate, TimeZone, Utc};
 use home::home_dir;
 use lazy_static::lazy_static;
 use log::debug;
@@ -13,7 +13,7 @@ lazy_static! {
     pub static ref DEFAULT_DB_FILE: String = default_location("onehistory.db");
     pub static ref DEFAULT_CSV_FILE: String = default_location(&format!(
         "onehistory-{}.csv",
-        unixepoch_as_ymd(tomorrow_midnight() - 1)
+        unixepoch_as_ymd(tomorrow_midnight().expect("resolve tomorrow's local midnight") - 1)
     ));
     static ref DEFAULT_PROFILES: HashMap<&'static str, String> = {
         let mut m = HashMap::new();
@@ -110,21 +110,58 @@ fn default_location(filename: &str) -> String {
     join_path(base, filename)
 }
 
-pub fn tomorrow_midnight() -> i64 {
-    let now = Local::now().date_naive();
-    let dt = Local
-        .from_local_datetime(&now.and_hms_opt(0, 0, 0).unwrap())
-        .unwrap();
-    dt.timestamp_millis() + 24 * 3_600_000
+fn local_start_of_date_ms(date: NaiveDate) -> Result<i64> {
+    let start = date
+        .and_hms_opt(0, 0, 0)
+        .context("invalid local date midnight")?;
+
+    for minute in 0..=48 * 60 {
+        let candidate = start
+            .checked_add_signed(Duration::minutes(minute))
+            .context("local date range overflow")?;
+        match Local.from_local_datetime(&candidate) {
+            LocalResult::Single(dt) => return Ok(dt.timestamp_millis()),
+            LocalResult::Ambiguous(earliest, _latest) => return Ok(earliest.timestamp_millis()),
+            LocalResult::None => continue,
+        }
+    }
+
+    bail!(
+        "could not resolve a local time for {} within 48 hours",
+        date.format("%Y-%m-%d")
+    )
 }
 
-pub fn ymd_midnight(ymd: &str) -> anyhow::Result<i64> {
+pub fn today_midnight() -> Result<i64> {
+    local_start_of_date_ms(Local::now().date_naive())
+}
+
+pub fn tomorrow_midnight() -> Result<i64> {
+    midnight_days_before_tomorrow(0)
+}
+
+pub fn midnight_days_before_tomorrow(days: i64) -> Result<i64> {
+    let tomorrow = Local::now()
+        .date_naive()
+        .succ_opt()
+        .context("date range overflow")?;
+    let date = tomorrow
+        .checked_sub_signed(Duration::days(days))
+        .context("date range overflow")?;
+    local_start_of_date_ms(date)
+}
+
+pub fn ymd_midnight(ymd: &str) -> Result<i64> {
     let nd = NaiveDate::parse_from_str(ymd, r"%Y-%m-%d")
         .with_context(|| format!("Invalid format: {ymd}"))?;
-    let dt = Local
-        .from_local_datetime(&nd.and_hms_opt(0, 0, 0).unwrap())
-        .unwrap();
-    Ok(dt.timestamp_millis())
+    local_start_of_date_ms(nd)
+}
+
+pub fn ymd_next_midnight(ymd: &str) -> Result<i64> {
+    let nd = NaiveDate::parse_from_str(ymd, r"%Y-%m-%d")
+        .with_context(|| format!("Invalid format: {ymd}"))?;
+    let next = nd.succ_opt().context("date range overflow")?;
+    local_start_of_date_ms(next)
 }
 
 pub fn unixepoch_as_ymd(ts: i64) -> String {
@@ -174,10 +211,10 @@ pub fn domain_from(url: String) -> String {
     url
 }
 
-pub fn full_timerange() -> (i64, i64) {
+pub fn full_timerange() -> Result<(i64, i64)> {
     let start = 0;
-    let end = tomorrow_midnight();
-    (start, end) // Use this timerange to represent ALL
+    let end = tomorrow_midnight()?;
+    Ok((start, end)) // Use this timerange to represent ALL
 }
 
 #[cfg(test)]

@@ -6,8 +6,9 @@ use crate::{
         DetailsQueryParams, ErrorMessage, IndexQueryParams, SearchQueryParams, ServerError,
     },
     util::{
-        detect_history_files, full_timerange, minijinja_format_as_hms, minijinja_format_as_ymd,
-        minijinja_format_as_ymdhms, minijinja_format_title, tomorrow_midnight, ymd_midnight,
+        detect_history_files, full_timerange, midnight_days_before_tomorrow,
+        minijinja_format_as_hms, minijinja_format_as_ymd, minijinja_format_as_ymdhms,
+        minijinja_format_title, tomorrow_midnight, ymd_midnight, ymd_next_midnight,
     },
 };
 use anyhow::{Context, Error, Result};
@@ -31,7 +32,7 @@ use warp::{
     reply::{self, Response},
 };
 
-const DEFAULT_SEARCH_INTERVAL: i64 = 3_600_000 * 24 * 30; // 30 days
+const DEFAULT_SEARCH_DAYS: i64 = 30;
 
 #[derive(RustEmbed)]
 #[folder = "static"]
@@ -103,7 +104,9 @@ impl Server {
         query_params: DetailsQueryParams,
     ) -> Result<impl Reply, Rejection> {
         let start = ymd_midnight(&ymd).map_err(ClientError::from)?;
-        let end = start + 3_600_000 * 24;
+        let end = ymd_next_midnight(&ymd)
+            .map(|t| t - 1)
+            .map_err(ClientError::from)?;
         let keyword = query_params.keyword;
         let visit_details = db
             .select_visits(start, end, keyword.clone())
@@ -140,14 +143,14 @@ impl Server {
         let end = query_params
             .end
             .map_or_else(
-                || Ok(tomorrow_midnight() - 1),
-                |ymd| ymd_midnight(&ymd).map(|t| t + 86_400_000 - 1),
+                || tomorrow_midnight().map(|t| t - 1),
+                |ymd| ymd_next_midnight(&ymd).map(|t| t - 1),
             )
             .map_err(ClientError::from)?;
         let start = query_params
             .start
             .map_or_else(
-                || Ok(tomorrow_midnight() - DEFAULT_SEARCH_INTERVAL),
+                || midnight_days_before_tomorrow(DEFAULT_SEARCH_DAYS),
                 |ymd| ymd_midnight(&ymd),
             )
             .map_err(ClientError::from)?;
@@ -161,7 +164,7 @@ impl Server {
             Ok(v) => v,
             Err(e) => {
                 warn!("Select min_max time failed and fallback to default, msg:{e:?}");
-                full_timerange()
+                full_timerange().map_err(ServerError::from)?
             }
         };
 
@@ -220,14 +223,14 @@ impl Server {
         let end = query_params
             .end
             .map_or_else(
-                || Ok(tomorrow_midnight() - 1),
-                |ymd| ymd_midnight(&ymd).map(|t| t + 86_400_000 - 1),
+                || tomorrow_midnight().map(|t| t - 1),
+                |ymd| ymd_next_midnight(&ymd).map(|t| t - 1),
             )
             .map_err(ClientError::from)?;
         let start = query_params
             .start
             .map_or_else(
-                || Ok(tomorrow_midnight() - DEFAULT_SEARCH_INTERVAL),
+                || midnight_days_before_tomorrow(DEFAULT_SEARCH_DAYS),
                 |ymd| ymd_midnight(&ymd),
             )
             .map_err(ClientError::from)?;

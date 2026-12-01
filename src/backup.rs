@@ -67,7 +67,7 @@ pub fn backup(
     dry_run: bool,
     log_lines: Option<Arc<Mutex<Vec<String>>>>,
 ) -> Result<BackupResult> {
-    let (start, end) = full_timerange();
+    let (start, end) = full_timerange()?;
     debug!("files:{history_files:?}, start:{start}, end:{end}");
     let db = Database::open(db_file).context("open 1History DB")?;
 

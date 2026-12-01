@@ -1,7 +1,7 @@
 use crate::{
     progress::ProgressCollector,
     types::VisitDetail,
-    util::{domain_from, ymd_midnight},
+    util::{domain_from, today_midnight, tomorrow_midnight, ymd_midnight},
 };
 use anyhow::{Context, Result};
 use log::debug;
@@ -455,8 +455,8 @@ FROM
     }
 
     pub fn select_stats(&self, start: i64, end: i64) -> Result<crate::types::Stats> {
-        let today_start = crate::util::tomorrow_midnight() - 86_400_000;
-        let today_end = crate::util::tomorrow_midnight() - 1;
+        let today_start = today_midnight()?;
+        let today_end = tomorrow_midnight()? - 1;
         let sql = r#"
 SELECT
     (SELECT count(1) FROM onehistory_visits WHERE visit_time BETWEEN :start AND :end) AS total_visits,
